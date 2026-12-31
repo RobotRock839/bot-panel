@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bot en papel</title>
+<style>
+:root{--bg:#0e1117;--card:#161b22;--b:#262d37;--t:#e6edf3;--m:#8b949e;--g:#3fb950;--r:#f85149;--a:#1f6feb;--y:#d29922}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+main{max-width:980px;margin:0 auto;padding:18px 14px 40px}h1{font-size:21px;margin:0}h2{font-size:16px;margin:24px 0 8px}
+.m{color:var(--m);font-size:13px}.g{color:var(--g)}.r{color:var(--r)}
+button{background:var(--card);color:var(--t);border:1px solid var(--b);border-radius:9px;padding:8px 14px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:var(--a);border-color:var(--a)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.k div,.c,.curva{background:var(--card);border:1px solid var(--b);border-radius:12px;padding:11px 13px}
+.k b{display:block;font-size:21px;font-variant-numeric:tabular-nums}
+.c{display:grid;grid-template-columns:1.1fr 1fr 1fr .8fr;gap:8px;margin-bottom:8px;font-variant-numeric:tabular-nums}
+.c>div:last-child{text-align:right}.c strong{font-size:16px}
+.aviso{border-color:var(--y);color:var(--y);border:1px solid;border-radius:10px;padding:9px 12px;margin-top:10px;display:none}
+svg{width:100%;height:150px;display:block}
+@media(max-width:560px){.c{grid-template-columns:1fr 1fr}}
+</style></head><body><main>
+<h1>Bot en papel</h1><div class="m" id="sub">Cargando…</div>
+<div class="aviso" id="aviso"></div>
+<div class="tabs"><button id="t-h24" aria-pressed="true">Salida 24 h</button><button id="t-seg" aria-pressed="false">Seguidor</button></div>
+<div class="k" id="kpi"></div>
+<h2>Ganancia acumulada (USDT, operaciones cerradas)</h2><div class="curva" id="curva"></div>
+<h2>Abiertas</h2><div id="abiertas"></div>
+<h2>Cerradas</h2><div id="cerradas"></div>
+<p class="m">Simulación: no usa plata ni claves. Riesgo de 5 USDT por operación, costos de 0,4% incluidos, sin funding.</p>
+</main>
+<script>
+const COSTO=0.004, q=id=>document.getElementById(id);
+let estado=null, precios={}, via='h24';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num=p=>p>=1?(+p).toFixed(4):(+p).toPrecision(4);
+const usd=v=>(v>=0?'+':'')+v.toFixed(2), col=v=>v>=0?'g':'r';
+const fecha=t=>new Date(t).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+
+async function cargar(){
+  const dueno=location.hostname.split('.')[0], repo=location.pathname.split('/')[1];
+  let d=null;
+  if(location.hostname.endsWith('github.io')){
+    try{const r=await fetch(`https://api.github.com/repos/${dueno}/${repo}/contents/estado.json`,{headers:{accept:'application/vnd.github.raw+json'},cache:'no-store'});if(r.ok)d=await r.json()}catch{}
+  }
+  if(!d){try{const r=await fetch('estado.json?'+Date.now(),{cache:'no-store'});if(r.ok)d=await r.json()}catch{}}
+  if(d&&(!estado||d.ultima>=estado.ultima)){estado=d}
+  pintar();
+}
+async function vivo(){
+  try{const r=await fetch('https://fapi.binance.com/fapi/v1/ticker/price');if(r.ok){precios=Object.fromEntries((await r.json()).map(x=>[x.symbol,+x.price]));pintar()}}catch{}
+}
+function pintar(){
+  if(!estado){q('sub').textContent='Sin datos todavía.';return}
+  const todas=[...estado.cerradas,...estado.abiertas];
+  const cerradas=todas.filter(o=>!o.patas[via].abierta).sort((a,b)=>a.patas[via].cierre-b.patas[via].cierre);
+  const abiertas=todas.filter(o=>o.patas[via].abierta).sort((a,b)=>b.hora-a.hora);
+  const flot=o=>precios[o.sym+'USDT']?o.monto*(precios[o.sym+'USDT']/o.entrada-1-COSTO):null;
+  let ac=0,pico=0,caida=0;const curva=[0];
+  for(const o of cerradas){ac+=o.patas[via].pnl;curva.push(ac);pico=Math.max(pico,ac);caida=Math.max(caida,pico-ac)}
+  const abierto=abiertas.reduce((a,o)=>a+(flot(o)||0),0), gan=cerradas.filter(o=>o.patas[via].pnl>0.01).length;
+  q('sub').textContent=estado.ultima?`Desde ${fecha(estado.inicio)} · última revisión del bot ${fecha(estado.ultima)}`:'Todavía no llegó ningún dato del bot.';
+  const viejo=estado.ultima&&Date.now()-estado.ultima>40*60000;
+  q('aviso').style.display=viejo?'block':'none';
+  q('aviso').textContent=viejo?'Hace más de 40 minutos que el bot no actualiza. Revisá el servicio en el VPS.':'';
+  const caja=(t,v,c='')=>`<div><span class="m">${t}</span><b class="${c}">${v}</b></div>`;
+  q('kpi').innerHTML=caja('Cerrado',usd(ac),col(ac))+caja('Abierto ahora',usd(abierto),col(abierto))+
+    caja('Cerradas',cerradas.length)+caja('Ganadoras',cerradas.length?Math.round(100*gan/cerradas.length)+'%':'—')+
+    caja('Peor caída',caida?'-'+caida.toFixed(2):'0',caida?'r':'')+caja('Margen a 5x ahora',(abiertas.reduce((a,o)=>a+o.monto,0)/5).toFixed(0));
+  const mn=Math.min(...curva,0), mx=Math.max(...curva,0), y=v=>140-(v-mn)/((mx-mn)||1)*130, x=i=>curva.length>1?i/(curva.length-1)*600:0;
+  q('curva').innerHTML=curva.length<2?'<span class="m">Se dibuja cuando cierre la primera operación.</span>':
+    `<svg viewBox="0 0 600 150" preserveAspectRatio="none"><line x1="0" x2="600" y1="${y(0)}" y2="${y(0)}" stroke="#444c56" stroke-dasharray="4"/><polyline fill="none" stroke="${ac>=0?'#3fb950':'#f85149'}" stroke-width="2" vector-effect="non-scaling-stroke" points="${curva.map((v,i)=>x(i)+','+y(v)).join(' ')}"/></svg>`;
+  q('abiertas').innerHTML=abiertas.map(o=>{const p=o.patas[via],px=precios[o.sym+'USDT'],f=flot(o),m=px?(px/o.entrada-1)*100:null;
+    return `<div class="c"><div><strong>${esc(o.sym)}</strong><div class="m">${fecha(o.hora)} · vol ${o.volX.toFixed(1)}x</div></div>
+    <div><span class="m">entrada</span> ${num(o.entrada)}<br><span class="m">stop</span> ${num(p.stop)} <span class="m">(${((p.stop/o.entrada-1)*100).toFixed(1)}%)</span></div>
+    <div><span class="m">ahora</span> ${px?num(px):'—'}<br><span class="m">posición</span> ${o.monto.toFixed(0)} USDT</div>
+    <div>${f===null?'—':`<strong class="${col(f)}">${usd(f)}</strong><br><span class="${col(m)}">${usd(m)}%</span>`}</div></div>`}).join('')||'<div class="m">Ninguna.</div>';
+  q('cerradas').innerHTML=[...cerradas].reverse().slice(0,100).map(o=>{const p=o.patas[via];
+    return `<div class="c"><div><strong>${esc(o.sym)}</strong><div class="m">${fecha(o.hora)}</div></div>
+    <div>${num(o.entrada)} → ${num(p.salida)}</div><div class="m">${esc(p.motivo)} · ${fecha(p.cierre)}</div>
+    <div><strong class="${col(p.pnl)}">${usd(p.pnl)}</strong></div></div>`}).join('')||'<div class="m">Ninguna todavía.</div>';
+}
+for(const v of ['h24','seg'])q('t-'+v).onclick=()=>{via=v;for(const w of ['h24','seg'])q('t-'+w).setAttribute('aria-pressed',w===v);pintar()};
+cargar();vivo();setInterval(cargar,90000);setInterval(vivo,15000);
+</script></body></html>
